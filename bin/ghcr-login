@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# ghcr-login — the single shared GHCR login helper for all anywaye services.
+#
+# Uses the existing gh CLI session. No PAT is ever printed, passed as an
+# argument, stored in a variable, or written to a file: `gh auth token` is
+# piped straight into docker/helm --password-stdin.
+#
+# Scopes: github.com session must include write:packages. If it does not, the
+# human runs the refresh command printed below. Agents must never ask a user
+# to paste a token into chat.
+set -euo pipefail
+
+REFRESH="gh auth refresh -h github.com -s write:packages"
+
+die() { printf 'ghcr-login: %s\n' "$*" >&2; exit 1; }
+hint_refresh() {
+  printf 'ghcr-login: %s\n' "$1" >&2
+  printf 'ghcr-login: human action required (no token in chat or argv):\n  %s\n' "$REFRESH" >&2
+}
+
+command -v gh >/dev/null 2>&1 ||
+  die "gh CLI not found on this machine. Install/authenticate gh; never paste a PAT into chat or argv."
+
+# Read-only check. Status output contains no token.
+status="$(gh auth status -h github.com 2>&1)" || {
+  hint_refresh "gh is not authenticated for github.com on this machine."
+  exit 1
+}
+case "$status" in
+  *write:packages*) : ;;
+  *) hint_refresh "gh session for github.com lacks write:packages scope."; exit 1 ;;
+esac
+
+user="$(gh api user --jq .login)" || die "could not resolve the gh account (gh api user failed)."
+[ -n "$user" ] || die "gh api user returned an empty login."
+
+printf 'ghcr-login: gh session for %s has write:packages; logging in to ghcr.io via stdin\n' "$user"
+
+# Each invocation pulls a fresh token from gh; it is never captured or logged.
+gh auth token -h github.com | docker login ghcr.io -u "$user" --password-stdin
+gh auth token -h github.com | helm registry login ghcr.io -u "$user" --password-stdin
+
+printf 'ghcr-login: docker and helm are logged in to ghcr.io\n'
