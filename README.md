@@ -1851,3 +1851,24 @@ is red on exactly that one check, which is the honest state of it.
 
 See [kit's own licence](#kits-own-licence) for why this is a separate question
 from the AGPL-3.0 backends kit ships unmodified.
+
+## GHCR authentication for `bin/publish`
+
+Agents must never ask a human to paste a GitHub personal access token in chat, or
+pass one as an argument. Every `bin/publish` in this fleet delegates GHCR login
+to the one shared helper `kit/bin/ghcr-login`, which uses the **existing `gh`
+CLI session**: it checks `gh auth status -h github.com` for `write:packages`,
+then pipes `gh auth token` into `docker login ghcr.io -u "$(gh api user --jq
+.login)" --password-stdin` and `helm registry login ghcr.io ... --password-stdin`.
+
+If `gh` is not authenticated on that machine, or the session lacks
+`write:packages`, the helper prints exactly
+`gh auth refresh -h github.com -s write:packages` and exits non-zero. The human
+runs that refresh command; the agent does not request, accept or echo a token.
+The token is never printed, passed as an argument, captured in a variable, or
+written to a file. Set `ANYWAYE_GHCR_LOGIN` if the fleet checkout is not beside
+this repo (the helper is also found at `~/.config/anywaye/bin/ghcr-login`).
+
+If a host without `gh` ever needs machine-side GHCR credentials, use the
+canonical mf secret store with a **file reference** (injected into the process,
+never into chat or argv). No such token is created by this change.
